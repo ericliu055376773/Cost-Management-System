@@ -1,6 +1,6 @@
 // @ts-nocheck
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Search, Lock, ChevronLeft, ChevronDown, Package, Calculator, DollarSign, Beef, Carrot, Fish, Coffee, CheckCircle, AlertCircle, Utensils, Plus, Trash2, Edit2, Pencil, Check, StickyNote, Layers, ChevronRight, Store, Settings, Save, Scale, Receipt, FolderPlus, Tag, Type, Download, Upload, RotateCcw, X, Database, CalendarDays, TrendingUp } from 'lucide-react';
+import { Search, Lock, ChevronLeft, ChevronDown, ChevronUp, Package, Calculator, DollarSign, Beef, Carrot, Fish, Coffee, CheckCircle, AlertCircle, Utensils, Plus, Trash2, Edit2, Pencil, Check, StickyNote, Layers, ChevronRight, Store, Settings, Save, Scale, Receipt, FolderPlus, Tag, Type, Download, Upload, RotateCcw, X, Database, CalendarDays, TrendingUp, GripVertical } from 'lucide-react';
 
 // ==========================================
 // 本機資料儲存（獨立版，不再連接任何雲端或進貨系統）
@@ -132,6 +132,10 @@ const migrateRecipeCategories = (menus) => (Array.isArray(menus) ? menus : []).f
     })));
 
 // 會自動長高的多行文字框：內容再長也能完整看到，不會被截斷
+const NoteLines = ({ list, className = '' }) => (list && list.length > 0 ? (
+  <div className="mt-1 space-y-0.5">{list.map((t, i) => <p key={i} className={`text-[11px] font-bold leading-snug whitespace-pre-wrap break-words ${className}`}>📝 {t}</p>)}</div>
+) : null);
+
 const AutoText = ({ value, onChange, className = '', ...rest }) => {
   const ref = useRef(null);
   useEffect(() => {
@@ -172,7 +176,31 @@ export default function App() {
   const [fabDrafts, setFabDrafts] = useState({});
   const [fabCollapsed, setFabCollapsed] = useState({});
   const [fabEditId, setFabEditId] = useState(null); // 價格速查：目前正在編輯的商品
+  const fabCommitGuard = useRef({ id: null, t: 0 });
+  const [recEdit, setRecEdit] = useState(null); // 每月售價：正在編輯的售價紀錄 { id, text }
+  const [noteEdit, setNoteEdit] = useState(null); // 商品計算：正在編輯的單品備註 { id, text }
+  // 某個食材（商品）的所有備註：商品計算裡的單品備註，必要時加上食材成本的可用重量說明
+  const productNotes = (menuId, storeName, withYield) => {
+    const out = []; const add = (t) => { const v = (t || '').trim(); if (v && !out.includes(v)) out.push(v); };
+    costCategories.forEach(c => (c.items || []).forEach(it => {
+      let id = it.menuId;
+      if (!id) { const cc = costCalcs.find(x => x.id === it.costCalcId); const rec = cc ? monthlyPrices.find(r => r.id === cc.recordId) : null; id = rec ? rec.menuId : null; }
+      if (id === menuId && (!storeName || !it.storeName || it.storeName === storeName)) add(it.note);
+    }));
+    if (withYield) {
+      costCalcs.filter(c => { const rec = monthlyPrices.find(r => r.id === c.recordId); return rec && rec.menuId === menuId && (!storeName || c.storeName === storeName); })
+        .sort((a, b) => (b.month || '').localeCompare(a.month || '')).slice(0, 1).forEach(c => add(c.yieldNote));
+    }
+    return out;
+  };
   // 價格異動：批次調價 + 異動紀錄
+  // 商品計算：大分類（把小分類歸類）與拖曳狀態
+  const [costGroups, setCostGroups] = useState(() => Array.isArray(initialSaved?.costGroups) ? initialSaved.costGroups : []);
+  const [dragCat, setDragCat] = useState(null);
+  const [dragOver, setDragOver] = useState(null);
+  const [groupCollapsed, setGroupCollapsed] = useState({});
+  const [showNewGroup, setShowNewGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
   const [priceLog, setPriceLog] = useState(() => Array.isArray(initialSaved?.priceLog) ? initialSaved.priceLog : []);
   const [chgOpen, setChgOpen] = useState(false);
   const [chgStore, setChgStore] = useState('');
@@ -366,13 +394,13 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        version: 1, samplesRemoved: true, rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog
+        version: 1, samplesRemoved: true, rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog, costGroups
       }));
     } catch (e) {
       console.error('本機儲存失敗:', e);
       showNotice('error', '儲存失敗：瀏覽器儲存空間不足或已停用。');
     }
-  }, [rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog]);
+  }, [rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog, costGroups]);
 
   const saveSettings = () => {
     setProductRules(editingRules);
@@ -387,7 +415,7 @@ export default function App() {
   const handleExport = () => {
     const data = {
       app: 'cost-management-system', version: 1, exportedAt: new Date().toISOString(),
-      rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog
+      rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog, costGroups
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -427,6 +455,7 @@ export default function App() {
         setCostCategories(Array.isArray(data.costCategories) ? data.costCategories : migrateRecipeCategories(data.setMenus));
         setNotes(Array.isArray(data.notes) ? data.notes : []);
         setPriceLog(Array.isArray(data.priceLog) ? data.priceLog : []);
+        setCostGroups(Array.isArray(data.costGroups) ? data.costGroups : []);
         setOpenCategoryId(null);
         setCostPickId(null);
         showNotice('success', '備份匯入成功！');
@@ -453,6 +482,7 @@ export default function App() {
     setCostCategories([]);
     setNotes([]);
     setPriceLog([]);
+    setCostGroups([]);
     setChgDrafts({});
     setNoteDraft('');
     setEditingNote(null);
@@ -579,8 +609,20 @@ export default function App() {
       const price = parseFloat(raw);
       if (isNaN(price) || price < 0) { showNotice('error', '請輸入正確的售價。'); return; }
       const rec = recOf(m);
-      if (rec) { if (rec.price === price) return; setMonthlyPrices(prev => prev.map(r => r.id === rec.id ? { ...r, price } : r)); }
-      else setMonthlyPrices(prev => [...prev, { id: newUid(), month: selectedMonth, storeId, menuId: m.id, menuName: m.name, category: catOfM(m), price }]);
+      if (rec && rec.price === price) return;
+      const g = fabCommitGuard.current; const nowT = Date.now();
+      if (g.id === m.id && nowT - g.t < 150) return; // 避免勾勾與失焦各觸發一次
+      fabCommitGuard.current = { id: m.id, t: nowT };
+      askConfirm({
+        title: '確認更改價格？',
+        message: `${m.name}（${yy} 年 ${parseInt(mm, 10)} 月）\n${rec ? `$${rec.price}` : '尚未登錄'}  →  $${price}`,
+        confirmText: '確認更改',
+        hint: '確認後會直接更新這個月份的售價。',
+        onConfirm: () => {
+          if (rec) setMonthlyPrices(prev => prev.map(r => r.id === rec.id ? { ...r, price } : r));
+          else setMonthlyPrices(prev => [...prev, { id: newUid(), month: selectedMonth, storeId, menuId: m.id, menuName: m.name, category: catOfM(m), price }]);
+        },
+      });
     };
     return (
       <>
@@ -634,6 +676,7 @@ export default function App() {
                           <div className="flex-1 min-w-0">
                             <p className="font-black text-black text-base truncate">{m.name}</p>
                             <p className="text-[11px] font-bold text-[#5F5F68]">{last ? `上次 $${last.price}（${parseInt(last.month.slice(5), 10)} 月）` : '無歷史價格'}</p>
+                            <NoteLines list={productNotes(m.id, (stores.find(st => st.id === storeId) || {}).name, true)} className="text-[#5F5F68]" />
                           </div>
                           {pct !== null && pct !== 0 && <span className={`text-[11px] font-black px-2 py-0.5 rounded-full ${pct > 0 ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'}`}>{pct > 0 ? '▲' : '▼'} {Math.abs(pct).toFixed(1)}%</span>}
                           {(() => { const editing = fabEditId === m.id; return (
@@ -644,7 +687,7 @@ export default function App() {
                               ref={(el) => { if (el && editing && document.activeElement !== el) el.focus(); }}
                               onChange={(e) => setFabDrafts({ ...fabDrafts, [m.id]: e.target.value })}
                               onBlur={(e) => { commit(m, e.target.value); setFabEditId(null); }}
-                              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setFabDrafts(prev => { const n = { ...prev }; delete n[m.id]; return n; }); setFabEditId(null); } }}
+                              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = e.currentTarget; setTimeout(() => el.blur(), 0); } if (e.key === 'Escape') { setFabDrafts(prev => { const n = { ...prev }; delete n[m.id]; return n; }); setFabEditId(null); } }}
                               className={`w-20 bg-transparent px-2 py-2 text-right font-black text-sm outline-none disabled:cursor-default ${rec ? 'text-black' : 'text-red-600 placeholder:text-red-400'}`} />
                           </div>
                           {editing
@@ -941,7 +984,7 @@ export default function App() {
             <h3 className="text-lg font-black text-black">{confirmDlg.title || '確定要刪除嗎？'}</h3>
           </div>
           <p className="text-sm font-medium text-[#5F5F68] whitespace-pre-line leading-relaxed mb-2">{confirmDlg.message}</p>
-          <p className="text-xs font-bold text-red-500 mb-4">此動作無法復原。</p>
+          <p className="text-xs font-bold text-red-500 mb-4">{confirmDlg.hint !== undefined ? confirmDlg.hint : '此動作無法復原。'}</p>
           {need && (
             <div className="mb-4">
               <label className="block text-xs font-bold text-[#5F5F68] mb-2">請輸入「{need}」以確認</label>
@@ -1280,6 +1323,34 @@ export default function App() {
       } });
     };
 
+    // ---------- 大分類與拖曳排序 ----------
+    const moveCategory = (catId, groupId, beforeId) => {
+      setCostCategories(prev => {
+        const moving = prev.find(c => c.id === catId); if (!moving) return prev;
+        const moved = { ...moving, groupId: groupId || null };
+        const rest = prev.filter(c => c.id !== catId);
+        if (beforeId && beforeId !== catId) { const idx = rest.findIndex(c => c.id === beforeId); if (idx >= 0) { rest.splice(idx, 0, moved); return rest; } }
+        return [...rest, moved];
+      });
+    };
+    const endDrag = () => { setDragCat(null); setDragOver(null); };
+    const handleAddGroup = () => {
+      const name = newGroupName.trim();
+      if (!name) { showNotice('error', '請輸入大分類名稱。'); return; }
+      if (costGroups.some(g => g.name === name)) { showNotice('error', '已有同名大分類。'); return; }
+      setCostGroups(prev => [...prev, { id: `cg-${newUid()}`, name }]);
+      setNewGroupName(''); setShowNewGroup(false);
+      showNotice('success', `已新增大分類「${name}」，把分類卡片拖進去即可歸類。`);
+    };
+    const handleDeleteGroup = (g) => {
+      const n = costCategories.filter(c => c.groupId === g.id).length;
+      askConfirm({ title: `刪除大分類「${g.name}」？`, message: `${n > 0 ? `其中 ${n} 個分類會移到「未分組」。` : '這個大分類目前是空的。'}`, confirmText: '刪除大分類', hint: '分類與單品都會保留，不會被刪除。', onConfirm: () => {
+        setCostCategories(prev => prev.map(c => c.groupId === g.id ? { ...c, groupId: null } : c));
+        setCostGroups(prev => prev.filter(x => x.id !== g.id));
+      } });
+    };
+    const shiftGroup = (id, d) => setCostGroups(prev => { const i = prev.findIndex(g => g.id === id); const j = i + d; if (i < 0 || j < 0 || j >= prev.length) return prev; const n = [...prev]; [n[i], n[j]] = [n[j], n[i]]; return n; });
+
     // ---------- 分類詳細頁 ----------
     const openCat = costCategories.find(c => c.id === openCategoryId);
     if (openCat) {
@@ -1325,7 +1396,7 @@ export default function App() {
 
       return (
         <div className="animate-in fade-in slide-in-from-right-4 duration-300 pb-24 md:pb-8">
-          <button onClick={() => { setOpenCategoryId(null); setAddingItem(null); }} className="flex items-center text-[#5F5F68] hover:text-black font-bold mb-8 transition-all w-fit">
+          <button onClick={() => { setOpenCategoryId(null); setAddingItem(null); setNoteEdit(null); }} className="flex items-center text-[#5F5F68] hover:text-black font-bold mb-8 transition-all w-fit">
             <div className="w-8 h-8 rounded-full bg-white shadow-sm flex items-center justify-center mr-3 border border-neutral-100"><ChevronLeft className="w-4 h-4" /></div>
             返回分類列表
           </button>
@@ -1469,10 +1540,27 @@ export default function App() {
                     <div className="min-w-0 flex-1 text-left">
                       <h4 className="mb-1.5"><button onClick={() => { setDetailItemId(it.id); setDetailEditing(false); }} title="點擊查看／編輯食材成本" aria-label={`查看 ${info.name} 的食材成本`} className="block max-w-full font-black text-black text-xl leading-none truncate text-left underline decoration-dotted decoration-neutral-400 underline-offset-4 hover:decoration-black hover:decoration-solid transition-all">{info.name}</button></h4>
                       <p className="text-[10px] text-[#5F5F68] font-bold tracking-wide">{info.store} • ${fmtUnitCost(info.unitCost)}/{info.unit}{info.missing ? '（來源已刪除，沿用原成本）' : ''}</p>
+                      {(() => { const ed = noteEdit && noteEdit.id === it.id;
+                        const save = () => {
+                          const text = (noteEdit.text || '').trim();
+                          const done = () => { handleNote(it.id, text); setNoteEdit(null); };
+                          if (text === (it.note || '').trim()) { setNoteEdit(null); return; }
+                          if (!text && it.note) askConfirm({ title: '刪除這則備註？', message: `「${info.name}」的備註：\n${it.note.length > 60 ? it.note.slice(0, 60) + '…' : it.note}`, confirmText: '刪除備註', onConfirm: done });
+                          else done();
+                        };
+                        return (
                       <div className="relative mt-2 w-full max-w-md">
-                        <AutoText value={it.note || ''} onChange={(e) => handleNote(it.id, e.target.value)} maxLength={300} placeholder="備註…" aria-label={`${info.name} 備註`} className="w-full bg-[#F5F5F5] border border-transparent focus:bg-white focus:border-[#B4B4BE] rounded-[18px] pl-4 pr-10 py-2 text-sm font-bold text-black outline-none focus:ring-2 focus:ring-black placeholder:text-neutral-400 leading-relaxed" />
-                        {it.note && <button onClick={() => askConfirm({ title: '刪除這則備註？', message: `「${info.name}」的備註：\n${it.note.length > 60 ? it.note.slice(0, 60) + '…' : it.note}`, confirmText: '刪除備註', onConfirm: () => handleNote(it.id, '') })} aria-label={`刪除 ${info.name} 的備註`} title="刪除備註" className="absolute right-1.5 top-1.5 w-7 h-7 flex items-center justify-center rounded-full text-neutral-400 hover:text-red-500 hover:bg-red-50 transition-colors"><X size={14} /></button>}
+                        <AutoText value={ed ? noteEdit.text : (it.note || '')} readOnly={!ed} onChange={(e) => setNoteEdit({ id: it.id, text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') setNoteEdit(null); }} maxLength={300} placeholder={ed ? '輸入備註…' : '備註…（按鉛筆編輯）'} aria-label={`${info.name} 備註`} className={`w-full border rounded-[18px] pl-4 ${ed ? 'pr-[4.5rem] bg-white border-[#B4B4BE] ring-2 ring-black' : 'pr-10 bg-[#F5F5F5] border-transparent cursor-default focus:ring-0'} py-2 text-sm font-bold text-black outline-none placeholder:text-neutral-400 leading-relaxed`} />
+                        {ed ? (
+                          <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5">
+                            <button onClick={save} aria-label={`儲存 ${info.name} 備註`} title="儲存" className="w-7 h-7 flex items-center justify-center rounded-full bg-black text-white hover:bg-neutral-800"><Check size={14} /></button>
+                            <button onClick={() => setNoteEdit(null)} aria-label={`取消編輯 ${info.name} 備註`} title="取消" className="w-7 h-7 flex items-center justify-center rounded-full text-neutral-500 hover:text-black hover:bg-neutral-200"><X size={14} /></button>
+                          </div>
+                        ) : (
+                          <button onClick={() => setNoteEdit({ id: it.id, text: it.note || '' })} aria-label={`編輯 ${info.name} 備註`} title="編輯備註" className="absolute right-1.5 top-1.5 w-7 h-7 flex items-center justify-center rounded-full text-neutral-400 hover:text-black hover:bg-neutral-200 transition-colors"><Pencil size={14} /></button>
+                        )}
                       </div>
+                        ); })()}
                     </div>
                   </div>
                   <div className="flex items-center gap-3 sm:justify-end flex-wrap">
@@ -1508,7 +1596,23 @@ export default function App() {
           <button onClick={() => setShowNewCategory(!showNewCategory)} className="bg-black hover:bg-neutral-800 text-white px-6 py-3.5 rounded-full font-bold text-sm flex items-center gap-2 shadow-[0_10px_20px_rgba(0,0,0,0.1)] transition-all shrink-0">
             <FolderPlus size={16} /> 新增分類
           </button>
+          <button onClick={() => setShowNewGroup(!showNewGroup)} className="bg-white hover:bg-neutral-100 text-black border border-black px-6 py-3.5 rounded-full font-bold text-sm flex items-center gap-2 transition-all shrink-0">
+            <Layers size={16} /> 新增大分類
+          </button>
         </div>
+
+        {showNewGroup && (
+          <div className="bg-[#DEDEE4] p-6 rounded-[24px] shadow-[0_12px_32px_rgba(0,0,0,0.22)] border border-[#B4B4BE] mb-8">
+            <label className="block text-xs font-bold text-[#5F5F68] mb-3 tracking-widest uppercase">大分類名稱</label>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input type="text" value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} autoFocus onKeyDown={(e) => { if (e.key === 'Enter') handleAddGroup(); }} placeholder="輸入大分類名稱，例如：火鍋食材" aria-label="新大分類名稱" className="flex-1 min-w-0 bg-white border border-[#B4B4BE] rounded-full px-5 py-3 text-black outline-none focus:ring-2 focus:ring-black font-bold transition-all" />
+              <div className="flex gap-3">
+                <button onClick={() => { setShowNewGroup(false); setNewGroupName(''); }} className="bg-[#F5F5F5] hover:bg-neutral-200 text-black px-6 py-3 rounded-full font-bold text-sm transition-all">取消</button>
+                <button onClick={handleAddGroup} className="bg-black hover:bg-neutral-800 text-white px-6 py-3 rounded-full font-bold text-sm transition-all">建立</button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {showNewCategory && (
           <div className="bg-[#DEDEE4] p-6 rounded-[24px] shadow-[0_12px_32px_rgba(0,0,0,0.22)] border border-[#B4B4BE] mb-8">
@@ -1528,30 +1632,78 @@ export default function App() {
           </div>
         )}
 
-        {costCategories.length === 0 ? (
+        {costCategories.length === 0 && costGroups.length === 0 ? (
           <div className="text-center py-24 bg-[#F5F5F5] rounded-[32px]">
             <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center mx-auto mb-4 shadow-sm"><Layers size={24} className="text-black" /></div>
             <p className="text-black font-black text-xl mb-2 tracking-tight">尚未建立任何分類</p>
             <p className="text-red-600 font-bold text-sm">點擊右上角「新增分類」開始建立。</p>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
-            {costCategories.map(cat => (
-              <div key={cat.id} className="relative group">
-                <button onClick={() => { setOpenCategoryId(cat.id); setAddingItem(null); }} aria-label={`開啟分類 ${cat.name}`} className="w-full text-left bg-[#DEDEE4] rounded-3xl p-6 shadow-[0_12px_32px_rgba(0,0,0,0.22)] border border-[#B4B4BE] hover:shadow-[0_18px_44px_rgba(0,0,0,0.32)] hover:-translate-y-0.5 hover:border-[#71717A] transition-all flex flex-col">
+        ) : (() => {
+          const renderCard = (cat) => (
+            <div key={cat.id} draggable onDragStart={(e) => { setDragCat(cat.id); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', cat.id); } catch (err) {} }} onDragEnd={endDrag}
+                onDragOver={(e) => { if (dragCat && dragCat !== cat.id) { e.preventDefault(); e.stopPropagation(); setDragOver(`cat:${cat.id}`); } }}
+                onDrop={(e) => { if (!dragCat) return; e.preventDefault(); e.stopPropagation(); moveCategory(dragCat, cat.groupId, cat.id); endDrag(); }}
+                className={`relative group transition-all ${dragCat === cat.id ? 'opacity-40 scale-[0.98]' : ''} ${dragOver === `cat:${cat.id}` ? 'ring-4 ring-orange-400 rounded-3xl' : ''}`}>
+                <button onClick={() => { setOpenCategoryId(cat.id); setAddingItem(null); }} aria-label={`開啟分類 ${cat.name}`} className="w-full h-full text-left bg-[#DEDEE4] rounded-3xl p-6 shadow-[0_12px_32px_rgba(0,0,0,0.22)] border border-[#B4B4BE] hover:shadow-[0_18px_44px_rgba(0,0,0,0.32)] hover:-translate-y-0.5 hover:border-[#71717A] transition-all flex flex-col">
                   <div className="w-10 h-10 bg-white shadow-sm rounded-xl flex items-center justify-center mb-4"><Utensils size={18} className="text-black" strokeWidth={1.5} /></div>
                   <h3 className="text-lg font-black text-black mb-1 tracking-tight truncate pr-10">{cat.name}</h3>
-                  <p className="text-xs font-bold text-[#52525B] mb-5">{(cat.items || []).length} 項單品</p>
+                  <p className="text-xs font-bold text-[#52525B] mb-3">{(cat.items || []).length} 項單品</p>
+                  <div className="mb-5">
+                    <span className="block text-[10px] font-bold text-[#5F5F68] uppercase tracking-widest">商品成本</span>
+                    <span className="block text-2xl font-black text-black tracking-tight">{fmtMoney(categoryCostOf(cat))}</span>
+                    {cat.yieldOn && parseFloat(cat.yieldQty) > 0 && <span className="block text-xs font-black text-orange-600 mt-0.5">每 {cat.yieldUnit || '單位'} ${unitCostText(categoryCostOf(cat) / parseFloat(cat.yieldQty))}</span>}
+                  </div>
                   <div className="pt-4 border-t border-[#B4B4BE] flex items-center justify-between">
                     <span className="text-xs font-bold text-red-600">點擊查看商品成本</span>
                     <ChevronRight size={18} className="text-neutral-400 group-hover:text-black transition-colors" />
                   </div>
                 </button>
+                <span title="拖曳可調整順序或移到大分類" className="absolute top-4 right-11 p-2 text-neutral-400 cursor-grab active:cursor-grabbing"><GripVertical size={15} /></span>
                 <button onClick={() => handleDeleteCategory(cat)} title="刪除分類" className="absolute top-4 right-4 p-2 text-neutral-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors"><Trash2 size={15} /></button>
+              {costGroups.length > 0 && (
+                <select value={cat.groupId && costGroups.some(g => g.id === cat.groupId) ? cat.groupId : ''} onChange={(e) => moveCategory(cat.id, e.target.value || null, null)} aria-label={`移動分類 ${cat.name} 到大分類`} className="mt-2 w-full bg-white border border-[#B4B4BE] rounded-full px-4 py-2 text-xs font-bold text-black outline-none focus:ring-2 focus:ring-black">
+                  <option value="">移到：未分組</option>
+                  {costGroups.map(g => <option key={g.id} value={g.id}>移到：{g.name}</option>)}
+                </select>
+              )}
               </div>
-            ))}
-          </div>
-        )}
+          );
+          const sections = [...costGroups.map(g => ({ g, cats: costCategories.filter(c => c.groupId === g.id) })), { g: null, cats: costCategories.filter(c => !c.groupId || !costGroups.some(g => g.id === c.groupId)) }];
+          return (
+            <>
+              <p className="text-xs font-bold text-red-600 mb-4">拖曳卡片可以調整順序；{costGroups.length > 0 ? '也可以拖進大分類歸類。' : '建立「大分類」後，可以把小分類拖進去歸類。'}</p>
+              <div className="space-y-8">
+                {sections.map(({ g, cats }) => {
+                  if (!g && cats.length === 0 && !(dragCat && costGroups.length > 0)) return null;
+                  if (!g && costGroups.length === 0) return (
+                    <div key="ungrouped" onDragOver={(e) => { if (dragCat) e.preventDefault(); }} onDrop={(e) => { if (dragCat) { e.preventDefault(); moveCategory(dragCat, null, null); endDrag(); } }} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">{cats.map(renderCard)}</div>
+                  );
+                  const key = g ? g.id : '__none__'; const collapsed = !!groupCollapsed[key];
+                  return (
+                    <section key={key} onDragOver={(e) => { if (dragCat) { e.preventDefault(); setDragOver(`grp:${key}`); } }} onDragLeave={() => setDragOver(prev => (prev === `grp:${key}` ? null : prev))} onDrop={(e) => { if (!dragCat) return; e.preventDefault(); moveCategory(dragCat, g ? g.id : null, null); endDrag(); }}
+                      className={`rounded-[28px] p-4 md:p-5 border-2 transition-colors ${dragOver === `grp:${key}` ? 'border-orange-400 bg-orange-50' : g ? 'border-[#B4B4BE] bg-[#EEEEF2]' : 'border-dashed border-[#B4B4BE] bg-transparent'}`}>
+                      <div className="flex items-center gap-2 mb-4">
+                        <button onClick={() => setGroupCollapsed({ ...groupCollapsed, [key]: !collapsed })} aria-label={`${collapsed ? '展開' : '收合'}大分類 ${g ? g.name : '未分組'}`} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white"><ChevronDown size={16} className={`transition-transform ${collapsed ? '-rotate-90' : ''}`} /></button>
+                        {g ? (
+                          <input value={g.name} onChange={(e) => setCostGroups(prev => prev.map(x => x.id === g.id ? { ...x, name: e.target.value } : x))} onBlur={() => { if (!g.name.trim()) setCostGroups(prev => prev.map(x => x.id === g.id ? { ...x, name: '未命名大分類' } : x)); }} aria-label="大分類名稱" className="flex-1 min-w-0 bg-transparent font-black text-xl text-black outline-none border-b border-transparent hover:border-neutral-400 focus:border-black" />
+                        ) : <span className="flex-1 font-black text-xl text-[#5F5F68]">未分組</span>}
+                        <span className="text-xs font-bold text-[#5F5F68] whitespace-nowrap">{cats.length} 個分類</span>
+                        {g && (<>
+                          <button onClick={() => shiftGroup(g.id, -1)} aria-label={`上移大分類 ${g.name}`} title="上移" className="w-8 h-8 flex items-center justify-center rounded-full text-neutral-500 hover:text-black hover:bg-white"><ChevronUp size={15} /></button>
+                          <button onClick={() => shiftGroup(g.id, 1)} aria-label={`下移大分類 ${g.name}`} title="下移" className="w-8 h-8 flex items-center justify-center rounded-full text-neutral-500 hover:text-black hover:bg-white"><ChevronDown size={15} /></button>
+                          <button onClick={() => handleDeleteGroup(g)} aria-label={`刪除大分類 ${g.name}`} title="刪除大分類" className="w-8 h-8 flex items-center justify-center rounded-full text-neutral-400 hover:text-red-500 hover:bg-red-50"><Trash2 size={15} /></button>
+                        </>)}
+                      </div>
+                      {!collapsed && (cats.length === 0
+                        ? <p className="text-sm font-bold text-red-600 text-center py-8">{g ? '把分類卡片拖到這裡歸類。' : '目前沒有未分組的分類。'}</p>
+                        : <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">{cats.map(renderCard)}</div>)}
+                    </section>
+                  );
+                })}
+              </div>
+            </>
+          );
+        })()}
       </div>
     );
   };
@@ -1908,19 +2060,34 @@ export default function App() {
                                   return (
                                     <tr key={r.id} className="border-b border-neutral-50 hover:bg-[#F9F9F9] transition-colors">
                                       <td className="px-6 py-3"><span className="text-xs font-bold text-[#5F5F68] bg-[#F5F5F5] px-3 py-1 rounded-full">{live ? categoryOf(live) : r.category}</span></td>
-                                      <td className="px-6 py-3 font-black text-black text-base tracking-tight">{productName}</td>
-                                      <td className="px-6 py-3 text-right">
+                                      <td className="px-6 py-3 font-black text-black text-base tracking-tight">{productName}<NoteLines list={productNotes(r.menuId, (stores.find(st => st.id === r.storeId) || {}).name, true)} className="text-[#5F5F68] font-medium tracking-normal" /></td>
+                                      {(() => { const ed = recEdit && recEdit.id === r.id;
+                                        const save = () => {
+                                          const v = parseFloat(recEdit.text);
+                                          if (isNaN(v) || v < 0) { showNotice('error', '請輸入正確的售價。'); return; }
+                                          if (v === r.price) { setRecEdit(null); return; }
+                                          askConfirm({ title: '確認更改價格？', message: `${productName}（${r.month.split('-')[0]} 年 ${parseInt(r.month.split('-')[1], 10)} 月）\n$${r.price}  →  $${v}`, confirmText: '確認更改', hint: '確認後會直接更新這個月份的售價。', onConfirm: () => { setMonthlyPrices(prev => prev.map(x => x.id === r.id ? { ...x, price: v } : x)); setRecEdit(null); } });
+                                        };
+                                        return (<>
+                                      <td className="px-6 py-3 text-right whitespace-nowrap">
                                         <span className="text-[#6B6B76] text-sm mr-0.5">$</span>
                                         <input
-                                          type="number" min="0" value={r.price} aria-label={`${productName} 售價`}
-                                          onChange={(e) => handleChangeRecordPrice(r.id, e.target.value)}
-                                          onBlur={() => handleBlurRecordPrice(r.id)}
-                                          className="font-black text-black text-base bg-transparent outline-none w-20 text-right focus:bg-[#F5F5F5] rounded-lg px-1 py-0.5 transition-colors"
+                                          type="number" min="0" step="any" value={ed ? recEdit.text : r.price} aria-label={`${productName} 售價`} readOnly={!ed}
+                                          onChange={(e) => setRecEdit({ id: r.id, text: e.target.value })}
+                                          onKeyDown={(e) => { if (e.key === 'Enter' && ed) { e.preventDefault(); save(); } if (e.key === 'Escape') setRecEdit(null); }}
+                                          className={`font-black text-black text-base outline-none w-24 text-right rounded-lg px-1 py-0.5 transition-colors ${ed ? 'bg-white ring-2 ring-black' : 'bg-transparent cursor-default focus:ring-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'}`}
                                         />
                                       </td>
-                                      <td className="px-3 py-3 text-right">
-                                        <button onClick={() => handleDeleteRecord(r, productName)} title="刪除" className="p-2 text-neutral-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors"><Trash2 size={15} /></button>
+                                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                                        {ed ? (<>
+                                          <button onClick={save} aria-label={`儲存 ${productName} 售價`} title="儲存" className="w-8 h-8 mr-1 inline-flex items-center justify-center rounded-full bg-black text-white hover:bg-neutral-800"><Check size={15} /></button>
+                                          <button onClick={() => setRecEdit(null)} aria-label={`取消編輯 ${productName} 售價`} title="取消" className="w-8 h-8 inline-flex items-center justify-center rounded-full text-neutral-500 hover:text-black hover:bg-neutral-200"><X size={15} /></button>
+                                        </>) : (<>
+                                          <button onClick={() => setRecEdit({ id: r.id, text: String(r.price) })} aria-label={`編輯 ${productName} 售價`} title="編輯售價" className="p-2 text-neutral-400 hover:text-black hover:bg-[#F5F5F5] rounded-xl transition-colors"><Pencil size={15} /></button>
+                                          <button onClick={() => handleDeleteRecord(r, productName)} title="刪除" className="p-2 text-neutral-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors"><Trash2 size={15} /></button>
+                                        </>)}
                                       </td>
+                                        </>); })()}
                                     </tr>
                                   );
                                 })}
@@ -2293,6 +2460,7 @@ export default function App() {
                         <p className={`text-[11px] font-bold mt-1.5 ${active ? 'text-neutral-400' : 'text-[#5F5F68]'}`}>
                           {storeNameOf(r.storeId)} · {r.category} · {fmtMonth(r.month)}
                         </p>
+                        <NoteLines list={productNotes(r.menuId, storeNameOf(r.storeId), true)} className={active ? 'text-neutral-400' : 'text-[#5F5F68]'} />
                         {done
                           ? <span className={`inline-block mt-2 text-[10px] font-black px-2 py-0.5 rounded-full ${active ? 'bg-white text-black' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>已試算</span>
                           : <span className="blink-red inline-block mt-2 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-red-500 text-white border border-red-600">尚未試算</span>}
@@ -2429,6 +2597,7 @@ export default function App() {
                         <td className="px-6 py-4 min-w-[150px]">
                           <span className="font-black text-black text-sm">{c.menuName}</span>
                           <span className="block text-[10px] text-[#5F5F68] font-bold mt-0.5">{c.storeName} · {fmtMonth(c.month)}</span>
+                          <NoteLines list={productNotes((monthlyPrices.find(r => r.id === c.recordId) || {}).menuId, c.storeName, false)} className="text-[#5F5F68]" />
                         </td>
                         <td className="px-4 py-4 text-right font-bold text-black text-sm">${c.price}</td>
                         <td className="px-4 py-4 text-right font-bold text-black text-sm">{c.weight}{c.weightUnit}</td>
