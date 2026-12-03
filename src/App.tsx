@@ -1,6 +1,6 @@
 // @ts-nocheck
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Search, Lock, ChevronLeft, ChevronDown, ChevronUp, Package, Calculator, DollarSign, Beef, Carrot, Fish, Coffee, CheckCircle, AlertCircle, Utensils, Plus, Trash2, Edit2, Pencil, Check, StickyNote, Layers, ChevronRight, Store, Settings, Save, Scale, Receipt, FolderPlus, Tag, Type, Download, Upload, RotateCcw, X, Database, CalendarDays, TrendingUp, GripVertical, Copy } from 'lucide-react';
+import { Search, Lock, ChevronLeft, ChevronDown, ChevronUp, Package, Calculator, DollarSign, Beef, Carrot, Fish, Coffee, CheckCircle, AlertCircle, Utensils, ListChecks, Plus, Trash2, Edit2, Pencil, Check, StickyNote, Layers, ChevronRight, Store, Settings, Save, Scale, Receipt, FolderPlus, Tag, Type, Download, Upload, RotateCcw, X, Database, CalendarDays, TrendingUp, GripVertical, Copy } from 'lucide-react';
 
 // ==========================================
 // 本機資料儲存（獨立版，不再連接任何雲端或進貨系統）
@@ -199,6 +199,7 @@ export default function App() {
   };
   // 價格異動：批次調價 + 異動紀錄
   // 商品計算：大分類（把小分類歸類）與拖曳狀態
+  const [combos, setCombos] = useState(() => Array.isArray(initialSaved?.combos) ? initialSaved.combos : []);
   const [costGroups, setCostGroups] = useState(() => Array.isArray(initialSaved?.costGroups) ? initialSaved.costGroups : []);
   const [pullItems, setPullItems] = useState(null); // 從其他分類複製單品進來：{ picked: {'catId|itemId':true}, search }
   const [copyItem, setCopyItem] = useState(null); // 複製單品到別的分類：{ itemId, picked: {catId:true} }
@@ -216,6 +217,7 @@ export default function App() {
   const [chgHist, setChgHist] = useState({});
   const [chgView, setChgView] = useState('edit'); // 'edit' 填寫新價格 | 'log' 已異動商品
   const [chgLogOpen, setChgLogOpen] = useState({});
+  const [detailCalcId, setDetailCalcId] = useState(null); // 價格速查：點商品名稱開啟的成本卡
   const [detailItemId, setDetailItemId] = useState(null); // 商品計算：點單品名稱開啟的食材成本資料卡
   const [detailEditing, setDetailEditing] = useState(false);
   const [detailForm, setDetailForm] = useState(null);
@@ -400,13 +402,13 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        version: 1, samplesRemoved: true, rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog, costGroups
+        version: 1, samplesRemoved: true, rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog, costGroups, combos
       }));
     } catch (e) {
       console.error('本機儲存失敗:', e);
       showNotice('error', '儲存失敗：瀏覽器儲存空間不足或已停用。');
     }
-  }, [rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog, costGroups]);
+  }, [rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog, costGroups, combos]);
 
   const saveSettings = () => {
     setProductRules(editingRules);
@@ -421,7 +423,7 @@ export default function App() {
   const handleExport = () => {
     const data = {
       app: 'cost-management-system', version: 1, exportedAt: new Date().toISOString(),
-      rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog, costGroups
+      rawErpData, productRules, globalSettings, setMenus, foodCostPercent, stores, monthlyPrices, costCalcs, units, costCategories, notes, priceLog, costGroups, combos
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -462,6 +464,7 @@ export default function App() {
         setNotes(Array.isArray(data.notes) ? data.notes : []);
         setPriceLog(Array.isArray(data.priceLog) ? data.priceLog : []);
         setCostGroups(Array.isArray(data.costGroups) ? data.costGroups : []);
+        setCombos(Array.isArray(data.combos) ? data.combos : []);
         setOpenCategoryId(null);
         setCostPickId(null);
         showNotice('success', '備份匯入成功！');
@@ -489,6 +492,7 @@ export default function App() {
     setNotes([]);
     setPriceLog([]);
     setCostGroups([]);
+    setCombos([]);
     setChgDrafts({});
     setNoteDraft('');
     setEditingNote(null);
@@ -597,7 +601,6 @@ export default function App() {
   };
 
   const renderPriceFab = () => {
-    if (currentTab !== 'monthlyPrice') return null;
     const storeId = stores.some(st => st.id === fabStore) ? fabStore : (stores[0] ? stores[0].id : '');
     const catOfM = (m) => m.menuCategory || '未分類';
     const liveMenus = setMenus.filter(m => monthlyPrices.some(r => r.menuId === m.id));
@@ -680,7 +683,7 @@ export default function App() {
                       return (
                         <div key={m.id} className="flex items-center gap-3 px-3 py-2.5 border-b border-neutral-100">
                           <div className="flex-1 min-w-0">
-                            <p className="font-black text-black text-base truncate">{m.name}</p>
+                            <button type="button" onClick={() => { const r = recOf(m); const sn = (stores.find(st => st.id === storeId) || {}).name; const cs = costCalcs.filter(c => (r && c.recordId === r.id) || (c.menuName === m.name && c.storeName === sn)); const c = cs.find(x => r && x.recordId === r.id) || cs.sort((a, b) => (b.month || '').localeCompare(a.month || ''))[0]; if (!c) { showNotice('error', `「${m.name}」尚未在「${texts.tabIngredients}」試算成本。`); return; } setDetailItemId(null); setDetailCalcId(c.id); }} className="block max-w-full text-left font-black text-black text-base truncate underline decoration-dotted underline-offset-4 hover:text-[#5F5F68]" aria-label={`查看 ${m.name} 成本計算`}>{m.name}</button>
                             <p className="text-[11px] font-bold text-[#5F5F68]">{last ? `上次 $${last.price}（${parseInt(last.month.slice(5), 10)} 月）` : '無歷史價格'}</p>
                             <NoteLines list={productNotes(m.id, (stores.find(st => st.id === storeId) || {}).name, true)} className="text-[#5F5F68]" />
                           </div>
@@ -719,7 +722,6 @@ export default function App() {
   };
 
   const renderPriceChange = () => {
-    if (currentTab !== 'monthlyPrice') return null;
     const storeId = stores.some(st => st.id === chgStore) ? chgStore : (stores[0] ? stores[0].id : '');
     const storeName = (stores.find(st => st.id === storeId) || {}).name || '';
     const catOfM = (m) => m.menuCategory || '未分類';
@@ -899,17 +901,20 @@ export default function App() {
   };
 
   const renderCostDetailModal = () => {
-    if (!detailItemId) return null;
+    if (!detailItemId && !detailCalcId) return null;
     let item = null, cat = null;
-    for (const c of costCategories) { const f = (c.items || []).find(i => i.id === detailItemId); if (f) { item = f; cat = c; break; } }
-    if (!item) return null;
-    const calc = costCalcs.find(c => c.id === item.costCalcId);
-    const close = () => { setDetailItemId(null); setDetailEditing(false); setDetailForm(null); };
+    if (detailItemId) {
+      for (const c of costCategories) { const f = (c.items || []).find(i => i.id === detailItemId); if (f) { item = f; cat = c; break; } }
+      if (!item) return null;
+    }
+    const calc = costCalcs.find(c => c.id === (item ? item.costCalcId : detailCalcId));
+    if (!item && !calc) return null;
+    const close = () => { setDetailItemId(null); setDetailCalcId(null); setDetailEditing(false); setDetailForm(null); };
     const fmtUC = (v) => (v < 1 ? v.toFixed(4) : v.toFixed(2));
     const f = detailEditing && detailForm ? detailForm : calc;
     const num = (v) => (v === '' || v === undefined || v === null ? NaN : parseFloat(v));
     const unitCost = calc ? calcCost(num(f.price), num(f.weight), num(f.yieldRate), num(f.taxRate)) : null;
-    const qty = parseFloat(item.qty) || 0;
+    const qty = item ? (parseFloat(item.qty) || 0) : 0;
     const startEdit = () => { setDetailForm({ price: calc.price, weight: calc.weight, weightUnit: calc.weightUnit, yieldRate: calc.yieldRate, yieldNote: calc.yieldNote || '', taxRate: calc.taxRate }); setDetailEditing(true); };
     const save = () => {
       if (unitCost === null) { showNotice('error', '請完整輸入售價、重量、可用重量與營業稅（重量與可用重量需大於 0）。'); return; }
@@ -928,7 +933,7 @@ export default function App() {
           <div className="flex items-start justify-between gap-3 mb-1">
             <div className="min-w-0">
               <h3 className="text-2xl font-black text-black tracking-tight truncate">{calc ? calc.menuName : item.itemName}</h3>
-              <p className="text-xs font-bold text-[#5F5F68] mt-1">{calc ? `${calc.storeName} · ${calc.month.slice(0, 4)} 年 ${parseInt(calc.month.slice(5), 10)} 月` : item.storeName}・分類「{cat.name}」</p>
+              <p className="text-xs font-bold text-[#5F5F68] mt-1">{calc ? `${calc.storeName} · ${calc.month.slice(0, 4)} 年 ${parseInt(calc.month.slice(5), 10)} 月` : item.storeName}{cat ? `・分類「${cat.name}」` : ''}</p>
             </div>
             <button onClick={close} aria-label="關閉" className="w-9 h-9 shrink-0 flex items-center justify-center rounded-full bg-[#F5F5F5] hover:bg-neutral-200 transition-colors"><X size={16} /></button>
           </div>
@@ -955,7 +960,7 @@ export default function App() {
                 <p className="text-[11px] text-neutral-400 font-bold tracking-wide break-words">{unitCost === null ? '請完整輸入售價、重量、可用重量與營業稅。' : `$${num(f.price)} ÷（${num(f.weight)}${f.weightUnit} × ${num(f.yieldRate)}%）× (1 + ${num(f.taxRate)}%)`}</p>
                 <div className="flex items-end justify-between gap-3 mt-2">
                   <div><span className="block text-[10px] text-neutral-400 font-bold tracking-widest">食材成本</span><span className="text-3xl font-black text-white">{unitCost === null ? '—' : `$${fmtUC(unitCost)}`}</span><span className="text-xs text-neutral-400 font-bold ml-1">/{f.weightUnit}</span></div>
-                  {unitCost !== null && <div className="text-right"><span className="block text-[10px] text-neutral-400 font-bold tracking-widest">此單品 {qty}{f.weightUnit}</span><span className="text-lg font-black text-white">${(unitCost * qty).toFixed(2)}</span></div>}
+                  {item && unitCost !== null && <div className="text-right"><span className="block text-[10px] text-neutral-400 font-bold tracking-widest">此單品 {qty}{f.weightUnit}</span><span className="text-lg font-black text-white">${(unitCost * qty).toFixed(2)}</span></div>}
                 </div>
               </div>
               <div className="flex justify-end gap-3 mt-6">
@@ -1287,6 +1292,84 @@ export default function App() {
              </div>
           )}
         </div>
+      </div>
+    );
+  };
+
+  // ---------- 商品試算：最多 6 個選單，單品來自「商品計算」，自動加總成本 ----------
+  const renderComboTab = () => {
+    const SLOTS = 6;
+    const money = (v) => `$${v.toFixed(2)}`;
+    const itemInfo = (id) => {
+      for (const c of costCategories) {
+        const it = (c.items || []).find(i => i.id === id);
+        if (it) {
+          const calc = costCalcs.find(x => x.id === it.costCalcId);
+          const live = calc ? calcCost(calc.price, calc.weight, calc.yieldRate, calc.taxRate) : null;
+          const unitCost = live !== null ? live : (it.recipeCost || 0);
+          return { it, cat: c, name: calc ? calc.menuName : it.itemName, unit: calc ? calc.weightUnit : it.recipeUnit, line: unitCost * (parseFloat(it.qty) || 0) };
+        }
+      }
+      return null;
+    };
+    const emptySlots = () => Array.from({ length: SLOTS }, () => ({ itemId: '', mult: '1' }));
+    const addCombo = () => setCombos(prev => [...prev, { id: `cb-${newUid()}`, name: `套餐 ${prev.length + 1}`, slots: emptySlots(), price: '' }]);
+    const patch = (id, p) => setCombos(prev => prev.map(c => c.id === id ? { ...c, ...p } : c));
+    const setSlot = (c, i, p) => patch(c.id, { slots: Array.from({ length: SLOTS }, (_, k) => (k === i ? { ...(c.slots[k] || { itemId: '', mult: '1' }), ...p } : (c.slots[k] || { itemId: '', mult: '1' }))) });
+    const del = (c) => askConfirm({ title: `刪除「${c.name}」？`, message: '這份試算表會被刪除，商品計算的資料不受影響。', onConfirm: () => setCombos(prev => prev.filter(x => x.id !== c.id)) });
+    return (
+      <div className="animate-in fade-in duration-500 pb-24 md:pb-8">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+          <div>
+            <h2 className="text-3xl font-black text-black tracking-tight">商品試算</h2>
+            <p className="text-sm text-[#5F5F68] font-medium mt-1">最多 6 個選單，每個選單從「{texts.tabSetMenus}」挑一個單品，不需要的選單可以留空；選完會自動算出總成本。</p>
+          </div>
+          <button onClick={addCombo} className="flex items-center justify-center gap-2 bg-black hover:bg-neutral-800 text-white px-5 py-3 rounded-full font-bold text-sm transition-colors"><Plus size={16} /> 新增套餐</button>
+        </div>
+        {combos.length === 0 && <p className="text-center text-red-600 font-bold py-16">還沒有試算表，按右上角「新增套餐」開始。</p>}
+        {combos.map(c => {
+          const rows = Array.from({ length: SLOTS }, (_, i) => { const sl = c.slots[i] || { itemId: '', mult: '1' }; const info = sl.itemId ? itemInfo(sl.itemId) : null; const m = parseFloat(sl.mult); return { sl, info, sub: info ? info.line * (isNaN(m) ? 0 : m) : 0 }; });
+          const total = rows.reduce((a, r) => a + r.sub, 0);
+          const price = parseFloat(c.price);
+          const rate = !isNaN(price) && price > 0 ? (total / price) * 100 : null;
+          return (
+            <div key={c.id} className="bg-[#DEDEE4] p-6 md:p-8 rounded-[32px] shadow-[0_12px_32px_rgba(0,0,0,0.22)] border border-[#B4B4BE] mb-8 min-w-0">
+              <div className="flex items-center gap-3 mb-5">
+                <input value={c.name} onChange={(e) => patch(c.id, { name: e.target.value })} aria-label="套餐名稱" className="flex-1 min-w-0 bg-white border border-[#B4B4BE] rounded-[16px] px-4 py-3 text-black outline-none focus:ring-2 focus:ring-black font-black text-lg" />
+                <button onClick={() => del(c)} aria-label={`刪除 ${c.name}`} className="w-10 h-10 shrink-0 flex items-center justify-center rounded-full bg-white hover:bg-red-50 text-red-500 transition-colors"><Trash2 size={16} /></button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {rows.map((r, i) => (
+                  <div key={i} className="bg-white rounded-[20px] p-4 border border-[#B4B4BE]">
+                    <label className="block text-xs font-bold text-[#5F5F68] mb-2 tracking-widest">選單 {i + 1}</label>
+                    <div className="flex gap-2">
+                      <select value={r.sl.itemId} onChange={(e) => setSlot(c, i, { itemId: e.target.value })} aria-label={`選單 ${i + 1}`} className="flex-1 min-w-0 bg-white border border-[#B4B4BE] rounded-[14px] px-3 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold h-[48px]">
+                        <option value="">不選</option>
+                        {r.sl.itemId && !r.info && <option value={r.sl.itemId}>（此單品已被刪除）</option>}
+                        {costCategories.filter(k => (k.items || []).length > 0).map(k => (
+                          <optgroup key={k.id} label={k.name}>
+                            {k.items.map(it => { const inf = itemInfo(it.id); return <option key={it.id} value={it.id}>{inf.name}　{money(inf.line)}</option>; })}
+                          </optgroup>
+                        ))}
+                      </select>
+                      <div className="flex items-center gap-1 shrink-0"><span className="text-xs font-bold text-[#5F5F68]">×</span>
+                        <input type="number" min="0" step="any" value={r.sl.mult} onChange={(e) => setSlot(c, i, { mult: e.target.value })} aria-label={`選單 ${i + 1} 份數`} className="w-16 bg-white border border-[#B4B4BE] rounded-[14px] px-2 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold text-center h-[48px]" /></div>
+                    </div>
+                    <p className="text-xs font-bold text-[#5F5F68] mt-2 min-h-[16px]">{r.info ? `${r.info.cat.name}・${money(r.info.line)} × ${r.sl.mult || 0} = ${money(r.sub)}` : ''}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-5 bg-[#111111] rounded-[20px] p-5 flex flex-wrap items-end justify-between gap-4">
+                <div><span className="block text-[10px] text-neutral-400 font-bold tracking-widest">套餐總成本</span><span className="text-3xl font-black text-white">{money(total)}</span></div>
+                <div className="flex items-end gap-4">
+                  <div><span className="block text-[10px] text-neutral-400 font-bold tracking-widest mb-1">售價（選填）</span>
+                    <input type="number" min="0" step="any" value={c.price} onChange={(e) => patch(c.id, { price: e.target.value })} aria-label="套餐售價" placeholder="0" className="w-28 bg-white border border-[#B4B4BE] rounded-[12px] px-3 py-2 text-black outline-none focus:ring-2 focus:ring-white font-bold h-[40px]" /></div>
+                  {rate !== null && <div className="text-right"><span className="block text-[10px] text-neutral-400 font-bold tracking-widest">成本率</span><span className="text-xl font-black text-white">{rate.toFixed(1)}%</span></div>}
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
     );
   };
@@ -2005,51 +2088,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* 商品分類：可改名、刪除 */}
-        <div className="bg-[#DEDEE4] p-6 md:p-8 rounded-[32px] shadow-[0_12px_32px_rgba(0,0,0,0.22)] border border-[#B4B4BE] mb-8">
-          <h3 className="font-black text-lg text-black mb-6 flex items-center gap-3">
-            <div className="p-2 bg-white rounded-full"><Tag size={20} className="text-black" /></div>
-            商品分類
-          </h3>
-          <div className="flex flex-wrap gap-3">
-            {categoryOptions.map(name => (
-              editingCat && editingCat.name === name ? (
-                <span key={name} className="inline-flex items-center gap-1 bg-white border-2 border-black pl-3 pr-1.5 py-1 rounded-full">
-                  <input autoFocus value={editingCat.value} onChange={(e) => setEditingCat({ ...editingCat, value: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') handleRenameCategory(); if (e.key === 'Escape') setEditingCat(null); }} aria-label="分類名稱" className="w-32 bg-transparent outline-none font-bold text-sm text-black" />
-                  <button onClick={handleRenameCategory} aria-label="儲存分類名稱" className="w-7 h-7 flex items-center justify-center rounded-full bg-black text-white hover:bg-neutral-800 transition-colors"><Check size={14} /></button>
-                  <button onClick={() => setEditingCat(null)} aria-label="取消編輯" className="w-7 h-7 flex items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 transition-colors"><X size={14} /></button>
-                </span>
-              ) : (
-                <span key={name} className="inline-flex items-center gap-1 bg-white border border-[#B4B4BE] text-black font-bold text-sm pl-4 pr-1.5 py-1.5 rounded-full">
-                  <button onClick={() => setQuickCat(quickCat === name ? null : name)} aria-pressed={quickCat === name} aria-label={`查看分類 ${name} 的商品`} className={`inline-flex items-center gap-1 rounded-full px-3 py-1 -ml-2 transition-colors ${quickCat === name ? 'bg-black text-white' : 'hover:bg-neutral-100'}`}>
-                    {name}<span className={`text-[11px] font-bold ml-1 ${quickCat === name ? 'text-neutral-300' : 'text-[#5F5F68]'}`}>{catCount(name)}</span>
-                  </button>
-                  <button onClick={() => setEditingCat({ name, value: name })} aria-label={`編輯分類 ${name}`} className="w-7 h-7 flex items-center justify-center rounded-full text-neutral-400 hover:text-black hover:bg-neutral-100 transition-colors"><Pencil size={13} /></button>
-                  <button onClick={() => handleDeleteCategory2(name)} aria-label={`刪除分類 ${name}`} className="w-7 h-7 flex items-center justify-center rounded-full text-neutral-400 hover:text-red-500 hover:bg-red-50 transition-colors"><X size={14} /></button>
-                </span>
-              )
-            ))}
-            {categoryOptions.length === 0 && <span className="text-red-600 font-bold text-sm py-2">尚未建立分類，請在下方登錄售價時選擇「+ 新增分類...」。</span>}
-          </div>
-          {quickCat && categoryOptions.includes(quickCat) && (
-            <div className="mt-5 bg-white border border-[#B4B4BE] rounded-[20px] p-4">
-              <p className="text-xs font-bold text-[#5F5F68] mb-3 tracking-widest">「{quickCat}」的商品・點選即可帶入下方登錄售價</p>
-              <div className="flex flex-wrap gap-2">
-                {liveMenus.filter(m => categoryOf(m) === quickCat).map(m => {
-                  const rec = mpForm.storeId ? monthlyPrices.find(r => r.month === selectedMonth && r.storeId === mpForm.storeId && r.menuId === m.id) : null;
-                  const picked = mpForm.menuId === m.id;
-                  return (
-                    <button key={m.id} onClick={() => handleQuickPick(m)} disabled={!!rec} aria-label={`選取商品 ${m.name}`}
-                      className={`px-4 py-2 rounded-full font-bold text-sm border transition-all ${rec ? 'bg-[#F5F5F5] text-neutral-400 border-neutral-200 cursor-not-allowed' : picked ? 'bg-black text-white border-black' : 'bg-white text-black border-[#B4B4BE] hover:border-black hover:-translate-y-0.5'}`}>
-                      {m.name}{rec && <span className="ml-2 text-[11px] text-emerald-600">已登錄 ${rec.price}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-
         {/* 登錄售價：門店 → 分類 → 商品 → 售價 */}
         <div className="bg-[#DEDEE4] p-6 md:p-8 rounded-[32px] shadow-[0_12px_32px_rgba(0,0,0,0.22)] border border-[#B4B4BE] mb-8">
           <h3 className="font-black text-lg text-black mb-6 flex items-center gap-3">
@@ -2237,6 +2275,51 @@ export default function App() {
           )}
           </>
         )}
+        {/* 商品分類：可改名、刪除 */}
+        <div className="bg-[#DEDEE4] p-6 md:p-8 rounded-[32px] shadow-[0_12px_32px_rgba(0,0,0,0.22)] border border-[#B4B4BE] mb-8">
+          <h3 className="font-black text-lg text-black mb-6 flex items-center gap-3">
+            <div className="p-2 bg-white rounded-full"><Tag size={20} className="text-black" /></div>
+            商品分類
+          </h3>
+          <div className="flex flex-wrap gap-3">
+            {categoryOptions.map(name => (
+              editingCat && editingCat.name === name ? (
+                <span key={name} className="inline-flex items-center gap-1 bg-white border-2 border-black pl-3 pr-1.5 py-1 rounded-full">
+                  <input autoFocus value={editingCat.value} onChange={(e) => setEditingCat({ ...editingCat, value: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') handleRenameCategory(); if (e.key === 'Escape') setEditingCat(null); }} aria-label="分類名稱" className="w-32 bg-transparent outline-none font-bold text-sm text-black" />
+                  <button onClick={handleRenameCategory} aria-label="儲存分類名稱" className="w-7 h-7 flex items-center justify-center rounded-full bg-black text-white hover:bg-neutral-800 transition-colors"><Check size={14} /></button>
+                  <button onClick={() => setEditingCat(null)} aria-label="取消編輯" className="w-7 h-7 flex items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 transition-colors"><X size={14} /></button>
+                </span>
+              ) : (
+                <span key={name} className="inline-flex items-center gap-1 bg-white border border-[#B4B4BE] text-black font-bold text-sm pl-4 pr-1.5 py-1.5 rounded-full">
+                  <button onClick={() => setQuickCat(quickCat === name ? null : name)} aria-pressed={quickCat === name} aria-label={`查看分類 ${name} 的商品`} className={`inline-flex items-center gap-1 rounded-full px-3 py-1 -ml-2 transition-colors ${quickCat === name ? 'bg-black text-white' : 'hover:bg-neutral-100'}`}>
+                    {name}<span className={`text-[11px] font-bold ml-1 ${quickCat === name ? 'text-neutral-300' : 'text-[#5F5F68]'}`}>{catCount(name)}</span>
+                  </button>
+                  <button onClick={() => setEditingCat({ name, value: name })} aria-label={`編輯分類 ${name}`} className="w-7 h-7 flex items-center justify-center rounded-full text-neutral-400 hover:text-black hover:bg-neutral-100 transition-colors"><Pencil size={13} /></button>
+                  <button onClick={() => handleDeleteCategory2(name)} aria-label={`刪除分類 ${name}`} className="w-7 h-7 flex items-center justify-center rounded-full text-neutral-400 hover:text-red-500 hover:bg-red-50 transition-colors"><X size={14} /></button>
+                </span>
+              )
+            ))}
+            {categoryOptions.length === 0 && <span className="text-red-600 font-bold text-sm py-2">尚未建立分類，請在下方登錄售價時選擇「+ 新增分類...」。</span>}
+          </div>
+          {quickCat && categoryOptions.includes(quickCat) && (
+            <div className="mt-5 bg-white border border-[#B4B4BE] rounded-[20px] p-4">
+              <p className="text-xs font-bold text-[#5F5F68] mb-3 tracking-widest">「{quickCat}」的商品・點選即可帶入下方登錄售價</p>
+              <div className="flex flex-wrap gap-2">
+                {liveMenus.filter(m => categoryOf(m) === quickCat).map(m => {
+                  const rec = mpForm.storeId ? monthlyPrices.find(r => r.month === selectedMonth && r.storeId === mpForm.storeId && r.menuId === m.id) : null;
+                  const picked = mpForm.menuId === m.id;
+                  return (
+                    <button key={m.id} onClick={() => handleQuickPick(m)} disabled={!!rec} aria-label={`選取商品 ${m.name}`}
+                      className={`px-4 py-2 rounded-full font-bold text-sm border transition-all ${rec ? 'bg-[#F5F5F5] text-neutral-400 border-neutral-200 cursor-not-allowed' : picked ? 'bg-black text-white border-black' : 'bg-white text-black border-[#B4B4BE] hover:border-black hover:-translate-y-0.5'}`}>
+                      {m.name}{rec && <span className="ml-2 text-[11px] text-emerald-600">已登錄 ${rec.price}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
       </div>
     );
   };
@@ -2810,7 +2893,7 @@ export default function App() {
     };
     const handleDeleteNote = (n) => askConfirm({ title: '刪除這則事項？', message: n.text.length > 40 ? n.text.slice(0, 40) + '…' : n.text, onConfirm: () => setNotes(prev => prev.filter(x => x.id !== n.id)) });
     const closeNotes = () => { setNotesOpen(false); setEditingNote(null); };
-    const stackBottom = currentTab === 'monthlyPrice' ? 'bottom-[13rem] md:bottom-36' : 'bottom-24 md:bottom-8';
+    const stackBottom = 'bottom-[13rem] md:bottom-36';
     return (
       <>
         {notesOpen && (
@@ -2872,6 +2955,7 @@ export default function App() {
     { id: 'monthlyPrice', icon: <CalendarDays size={20} strokeWidth={2} />, label: texts.tabMonthlyPrice || '每月售價' },
     { id: 'ingredients', icon: <Layers size={20} strokeWidth={2} />, label: texts.tabIngredients },
     { id: 'setMenus', icon: <Utensils size={20} strokeWidth={2} />, label: texts.tabSetMenus },
+    { id: 'combo', icon: <ListChecks size={20} strokeWidth={2} />, label: '商品試算' },
     { id: 'sellingPrice', icon: <Tag size={20} strokeWidth={2} />, label: texts.tabSellingPrice || '售價金額' },
     { id: 'settings', icon: <Settings size={20} strokeWidth={2} />, label: texts.tabSettings },
   ];
@@ -2931,7 +3015,7 @@ export default function App() {
             </div>
 
             <div className="flex-1 flex items-center gap-4 w-full justify-between sm:justify-end">
-              {currentTab !== 'settings' && currentTab !== 'monthlyPrice' && currentTab !== 'ingredients' && currentTab !== 'setMenus' && currentTab !== 'notes' && (
+              {currentTab !== 'settings' && currentTab !== 'monthlyPrice' && currentTab !== 'ingredients' && currentTab !== 'setMenus' && currentTab !== 'combo' && currentTab !== 'notes' && (
                 <div className="relative w-full sm:max-w-md">
                   <div className="absolute inset-y-0 left-0 pl-5 flex items-center pointer-events-none">
                     <Search className="h-4 w-4 text-[#5F5F68]" />
@@ -2951,6 +3035,7 @@ export default function App() {
           {currentTab === 'monthlyPrice' && renderMonthlyPriceTab()}
           {currentTab === 'ingredients' && renderIngredientsTab()}
           {currentTab === 'setMenus' && renderSetMenuTab()}
+          {currentTab === 'combo' && renderComboTab()}
           {currentTab === 'sellingPrice' && renderSellingPriceTab()}
           {currentTab === 'settings' && renderSettingsTab()}
         </main>
