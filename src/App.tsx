@@ -1312,10 +1312,11 @@ export default function App() {
       }
       return null;
     };
+    const groupCost = (gid) => costCategories.filter(x => groupOf(x) === gid).reduce((a, x) => a + catCost(x), 0);
     const catCost = (k) => (k.items || []).reduce((a, it) => a + (itemInfo(it.id) ? itemInfo(it.id).line : 0), 0);
     const NONE = '__none';
     const groupOf = (k) => (k.groupId && costGroups.some(g => g.id === k.groupId) ? k.groupId : NONE);
-    const blank = { groupId: '', catId: '', itemId: '', mult: '1' };
+    const blank = { kind: '', ref: '', mult: '1' };
     const emptySlots = () => Array.from({ length: SLOTS }, () => ({ ...blank }));
     const addCombo = () => setCombos(prev => [...prev, { id: `cb-${newUid()}`, name: `套餐 ${prev.length + 1}`, slots: emptySlots(), price: '' }]);
     const patch = (id, p) => setCombos(prev => prev.map(c => c.id === id ? { ...c, ...p } : c));
@@ -1326,22 +1327,23 @@ export default function App() {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
           <div>
             <h2 className="text-3xl font-black text-black tracking-tight">商品試算</h2>
-            <p className="text-sm text-[#5F5F68] font-medium mt-1">最多 6 個選單，每個選單從「{texts.tabSetMenus}」挑一個單品，不需要的選單可以留空；選完會自動算出總成本。</p>
+            <p className="text-sm text-[#5F5F68] font-medium mt-1">最多 6 個選單，每個選單可從「大分類／分類／單品」任一個下拉挑選（只是方便找，選項旁都有金額）；不需要的可留空，下方會算出總成本。</p>
           </div>
           <button onClick={addCombo} className="flex items-center justify-center gap-2 bg-black hover:bg-neutral-800 text-white px-5 py-3 rounded-full font-bold text-sm transition-colors"><Plus size={16} /> 新增套餐</button>
         </div>
         {combos.length === 0 && <p className="text-center text-red-600 font-bold py-16">還沒有試算表，按右上角「新增套餐」開始。</p>}
         {combos.map(c => {
           const rows = Array.from({ length: SLOTS }, (_, i) => {
-            const sl = { ...blank, ...(c.slots[i] || {}) };
-            const oldItem = sl.itemId && sl.itemId !== '*' ? itemInfo(sl.itemId) : null; // 相容舊資料（只存單品）
-            const catId = sl.catId || (oldItem ? oldItem.cat.id : '');
-            const cat = costCategories.find(k => k.id === catId) || null;
-            const info = sl.itemId && sl.itemId !== '*' ? itemInfo(sl.itemId) : null;
-            const whole = sl.itemId === '*' && cat;
-            const line = whole ? catCost(cat) : (info ? info.line : 0);
-            const m = parseFloat(sl.mult);
-            return { sl: { ...sl, catId }, cat, info, whole, line, sub: line * (isNaN(m) ? 0 : m) };
+            const raw = { ...blank, ...(c.slots[i] || {}) };
+            // 相容舊資料：舊格式存 groupId / catId / itemId
+            let kind = raw.kind, ref = raw.ref;
+            if (!kind) { if (raw.itemId && raw.itemId !== '*') { kind = 'item'; ref = raw.itemId; } else if (raw.catId) { kind = 'cat'; ref = raw.catId; } else if (raw.groupId) { kind = 'group'; ref = raw.groupId; } }
+            let label = '', sub2 = '', line = 0, found = false;
+            if (kind === 'item') { const inf = itemInfo(ref); if (inf) { found = true; label = inf.name; sub2 = `單品・${inf.cat.name}`; line = inf.line; } }
+            else if (kind === 'cat') { const k = costCategories.find(x => x.id === ref); if (k) { found = true; label = k.name; sub2 = `分類・${(k.items || []).length} 項單品`; line = catCost(k); } }
+            else if (kind === 'group') { const ks = costCategories.filter(x => groupOf(x) === ref); const g = costGroups.find(x => x.id === ref); if (g || ref === NONE) { found = true; label = g ? g.name : (costGroups.length ? '未分組' : '所有分類'); sub2 = `大分類・${ks.length} 個分類`; line = ks.reduce((a, x) => a + catCost(x), 0); } }
+            const m = parseFloat(raw.mult);
+            return { sl: raw, kind, ref, found, missing: !!kind && !found, label, sub2, line, sub: line * (isNaN(m) ? 0 : m) };
           });
           const total = rows.reduce((a, r) => a + r.sub, 0);
           const price = parseFloat(c.price);
@@ -1357,35 +1359,47 @@ export default function App() {
                   <div key={i} className="bg-white rounded-[20px] p-4 border border-[#B4B4BE]">
                     <label className="block text-xs font-bold text-[#5F5F68] mb-2 tracking-widest">選單 {i + 1}</label>
                     {(() => {
-                      const selCls = 'w-full min-w-0 bg-white border border-[#B4B4BE] rounded-[14px] px-3 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold h-[48px]';
-                      const gid = r.sl.groupId || (r.cat ? groupOf(r.cat) : '');
-                      const cats = costCategories.filter(k => !gid || groupOf(k) === gid);
+                      const selCls = 'w-full min-w-0 bg-white border border-[#B4B4BE] rounded-[14px] px-3 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold h-[44px] text-sm';
+                      const pick = (kind, ref) => setSlot(c, i, { kind: ref ? kind : '', ref: ref || '' });
+                      const val = (kind) => (r.kind === kind ? r.ref : '');
                       const hasNone = costCategories.some(k => groupOf(k) === NONE);
+                      const keyed = costCategories.filter(k => (k.items || []).length > 0);
                       return (
                         <div className="space-y-2">
-                          <select value={gid} onChange={(e) => setSlot(c, i, { groupId: e.target.value, catId: '', itemId: '' })} aria-label={`選單 ${i + 1} 大分類`} className={selCls}>
-                            <option value="">大分類：全部</option>
-                            {costGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-                            {hasNone && <option value={NONE}>{costGroups.length ? '未分組' : '所有分類'}</option>}
+                          <select value={val('group')} onChange={(e) => pick('group', e.target.value)} aria-label={`選單 ${i + 1} 大分類`} className={selCls}>
+                            <option value="">大分類（整組合計）</option>
+                            {costGroups.map(g => <option key={g.id} value={g.id}>{g.name}　{money(groupCost(g.id))}</option>)}
+                            {hasNone && <option value={NONE}>{costGroups.length ? '未分組' : '所有分類'}　{money(groupCost(NONE))}</option>}
                           </select>
-                          <select value={r.sl.catId} onChange={(e) => setSlot(c, i, { catId: e.target.value, itemId: '' })} aria-label={`選單 ${i + 1} 分類`} className={selCls}>
-                            <option value="">分類：不選</option>
-                            {cats.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
+                          <select value={val('cat')} onChange={(e) => pick('cat', e.target.value)} aria-label={`選單 ${i + 1} 分類`} className={selCls}>
+                            <option value="">分類</option>
+                            {[...costGroups.map(g => ({ id: g.id, name: g.name })), ...(hasNone ? [{ id: NONE, name: costGroups.length ? '未分組' : '所有分類' }] : [])].map(g => {
+                              const ks = costCategories.filter(k => groupOf(k) === g.id); if (!ks.length) return null;
+                              return <optgroup key={g.id} label={g.name}>{ks.map(k => <option key={k.id} value={k.id}>{k.name}　{money(catCost(k))}</option>)}</optgroup>;
+                            })}
                           </select>
-                          <div className="flex gap-2">
-                            <select value={r.sl.itemId} disabled={!r.cat} onChange={(e) => setSlot(c, i, { itemId: e.target.value })} aria-label={`選單 ${i + 1} 單品`} className={`${selCls} disabled:bg-[#ECECF0] disabled:text-neutral-500`}>
-                              <option value="">單品：不選</option>
-                              {r.sl.itemId && r.sl.itemId !== '*' && !r.info && <option value={r.sl.itemId}>（此單品已被刪除）</option>}
-                              {r.cat && (r.cat.items || []).length > 0 && <option value="*">整個分類（{money(catCost(r.cat))}）</option>}
-                              {r.cat && (r.cat.items || []).map(it => { const inf = itemInfo(it.id); return <option key={it.id} value={it.id}>{inf.name}　{money(inf.line)}</option>; })}
-                            </select>
-                            <div className="flex items-center gap-1 shrink-0"><span className="text-xs font-bold text-[#5F5F68]">×</span>
-                              <input type="number" min="0" step="any" value={r.sl.mult} onChange={(e) => setSlot(c, i, { mult: e.target.value })} aria-label={`選單 ${i + 1} 份數`} className="w-16 bg-white border border-[#B4B4BE] rounded-[14px] px-2 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold text-center h-[48px]" /></div>
-                          </div>
+                          <select value={val('item')} onChange={(e) => pick('item', e.target.value)} aria-label={`選單 ${i + 1} 單品`} className={selCls}>
+                            <option value="">單品</option>
+                            {r.kind === 'item' && r.missing && <option value={r.ref}>（此單品已被刪除）</option>}
+                            {keyed.map(k => <optgroup key={k.id} label={k.name}>{k.items.map(it => { const inf = itemInfo(it.id); return <option key={it.id} value={it.id}>{inf.name}　{money(inf.line)}</option>; })}</optgroup>)}
+                          </select>
                         </div>
                       );
                     })()}
-                    <p className="text-xs font-bold text-[#5F5F68] mt-2 min-h-[16px]">{r.info || r.whole ? `${r.cat.name}${r.whole ? '（整個分類）' : ''}・${money(r.line)} × ${r.sl.mult || 0} = ${money(r.sub)}` : ''}</p>
+                    <div className={`mt-3 rounded-[16px] p-3 border ${r.found ? 'bg-[#111111] border-[#111111]' : 'bg-white border-dashed border-[#B4B4BE]'}`}>
+                      {r.found ? (
+                        <>
+                          <p className="text-[11px] font-bold text-neutral-400 truncate">{r.sub2}</p>
+                          <p className="font-black text-white text-lg truncate">{r.label}</p>
+                          <div className="flex items-end justify-between gap-2 mt-1">
+                            <div><span className="block text-[10px] font-bold text-neutral-400">成本</span><span className="text-lg font-black text-white">{money(r.line)}</span></div>
+                            <div className="flex items-center gap-1"><span className="text-xs font-bold text-neutral-400">×</span>
+                              <input type="number" min="0" step="any" value={r.sl.mult} onChange={(e) => setSlot(c, i, { mult: e.target.value })} aria-label={`選單 ${i + 1} 份數`} className="w-16 bg-white border border-[#B4B4BE] rounded-[12px] px-2 py-1.5 text-black outline-none focus:ring-2 focus:ring-black font-bold text-center h-[38px]" /></div>
+                          </div>
+                          <div className="mt-2 pt-2 border-t border-neutral-700 flex items-center justify-between"><span className="text-xs font-bold text-neutral-400">選單 {i + 1} 金額</span><span className="text-xl font-black text-white">{money(r.sub)}</span></div>
+                        </>
+                      ) : <p className="text-sm font-bold text-[#5F5F68] text-center py-3">{r.missing ? '此項目已被刪除，請重新選擇。' : '尚未選擇（可留空）'}</p>}
+                    </div>
                   </div>
                 ))}
               </div>
