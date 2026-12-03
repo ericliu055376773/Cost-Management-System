@@ -199,6 +199,7 @@ export default function App() {
   };
   // 價格異動：批次調價 + 異動紀錄
   // 商品計算：大分類（把小分類歸類）與拖曳狀態
+  const [comboQ, setComboQ] = useState({});
   const [combos, setCombos] = useState(() => Array.isArray(initialSaved?.combos) ? initialSaved.combos : []);
   const [costGroups, setCostGroups] = useState(() => Array.isArray(initialSaved?.costGroups) ? initialSaved.costGroups : []);
   const [pullItems, setPullItems] = useState(null); // 從其他分類複製單品進來：{ picked: {'catId|itemId':true}, search }
@@ -1327,7 +1328,7 @@ export default function App() {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
           <div>
             <h2 className="text-3xl font-black text-black tracking-tight">商品試算</h2>
-            <p className="text-sm text-[#5F5F68] font-medium mt-1">最多 6 個選單，每個選單可從「大分類／分類／單品」任一個下拉挑選（只是方便找，選項旁都有金額）；不需要的可留空，下方會算出總成本。</p>
+            <p className="text-sm text-[#5F5F68] font-medium mt-1">最多 6 個選單，每個選單用搜尋找「大分類／分類／單品」，結果旁都有金額；不需要的可留空，下方會算出總成本。</p>
           </div>
           <button onClick={addCombo} className="flex items-center justify-center gap-2 bg-black hover:bg-neutral-800 text-white px-5 py-3 rounded-full font-bold text-sm transition-colors"><Plus size={16} /> 新增套餐</button>
         </div>
@@ -1359,34 +1360,38 @@ export default function App() {
                   <div key={i} className="bg-white rounded-[20px] p-4 border border-[#B4B4BE]">
                     <label className="block text-xs font-bold text-[#5F5F68] mb-2 tracking-widest">選單 {i + 1}</label>
                     {(() => {
-                      const selCls = 'w-full min-w-0 bg-white border border-[#B4B4BE] rounded-[14px] px-3 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold h-[44px] text-sm';
                       const pick = (kind, ref) => setSlot(c, i, { kind: ref ? kind : '', ref: ref || '' });
-                      const val = (kind) => (r.kind === kind ? r.ref : '');
                       const hasNone = costCategories.some(k => groupOf(k) === NONE);
-                      const keyed = costCategories.filter(k => (k.items || []).length > 0);
+                      const qk = `${c.id}-${i}`; const qv = (comboQ[qk] || '').trim().toLowerCase();
+                      const cands = [];
+                      if (qv) {
+                        costGroups.forEach(g => cands.push({ kind: 'group', ref: g.id, name: g.name, path: '大分類', cost: groupCost(g.id) }));
+                        if (hasNone) cands.push({ kind: 'group', ref: NONE, name: costGroups.length ? '未分組' : '所有分類', path: '大分類', cost: groupCost(NONE) });
+                        costCategories.forEach(k => cands.push({ kind: 'cat', ref: k.id, name: k.name, path: '分類', cost: catCost(k) }));
+                        costCategories.forEach(k => (k.items || []).forEach(it => { const inf = itemInfo(it.id); if (inf) cands.push({ kind: 'item', ref: it.id, name: inf.name, path: `單品・${k.name}`, cost: inf.line }); }));
+                      }
+                      const hits = cands.filter(x => x.name.toLowerCase().includes(qv) || x.path.toLowerCase().includes(qv)).slice(0, 12);
                       return (
                         <div className="space-y-2">
-                          <select value={val('group')} onChange={(e) => pick('group', e.target.value)} aria-label={`選單 ${i + 1} 大分類`} className={selCls}>
-                            <option value="">大分類（整組合計）</option>
-                            {costGroups.map(g => <option key={g.id} value={g.id}>{g.name}　{money(groupCost(g.id))}</option>)}
-                            {hasNone && <option value={NONE}>{costGroups.length ? '未分組' : '所有分類'}　{money(groupCost(NONE))}</option>}
-                          </select>
-                          <select value={val('cat')} onChange={(e) => pick('cat', e.target.value)} aria-label={`選單 ${i + 1} 分類`} className={selCls}>
-                            <option value="">分類</option>
-                            {[...costGroups.map(g => ({ id: g.id, name: g.name })), ...(hasNone ? [{ id: NONE, name: costGroups.length ? '未分組' : '所有分類' }] : [])].map(g => {
-                              const ks = costCategories.filter(k => groupOf(k) === g.id); if (!ks.length) return null;
-                              return <optgroup key={g.id} label={g.name}>{ks.map(k => <option key={k.id} value={k.id}>{k.name}　{money(catCost(k))}</option>)}</optgroup>;
-                            })}
-                          </select>
-                          <select value={val('item')} onChange={(e) => pick('item', e.target.value)} aria-label={`選單 ${i + 1} 單品`} className={selCls}>
-                            <option value="">單品</option>
-                            {r.kind === 'item' && r.missing && <option value={r.ref}>（此單品已被刪除）</option>}
-                            {keyed.map(k => <optgroup key={k.id} label={k.name}>{k.items.map(it => { const inf = itemInfo(it.id); return <option key={it.id} value={it.id}>{inf.name}　{money(inf.line)}</option>; })}</optgroup>)}
-                          </select>
+                          <div className="relative">
+                            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5F5F68] pointer-events-none" />
+                            <input value={comboQ[qk] || ''} onChange={(e) => setComboQ({ ...comboQ, [qk]: e.target.value })} placeholder="搜尋大分類、分類、單品…" aria-label={`選單 ${i + 1} 搜尋`} className="w-full bg-white border border-[#B4B4BE] rounded-[14px] pl-9 pr-9 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold h-[44px] text-sm" />
+                            {qv && <button type="button" onClick={() => setComboQ({ ...comboQ, [qk]: '' })} aria-label="清除搜尋" className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-full hover:bg-neutral-100 text-[#5F5F68]"><X size={14} /></button>}
+                          </div>
+                          {qv && (
+                            <div className="rounded-[14px] border border-[#B4B4BE] bg-white max-h-56 overflow-y-auto">
+                              {hits.length === 0 ? <p className="text-xs font-bold text-red-600 text-center py-3">找不到符合的項目</p> : hits.map(h => (
+                                <button type="button" key={h.kind + h.ref} onClick={() => { pick(h.kind, h.ref); setComboQ({ ...comboQ, [qk]: '' }); }} className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left hover:bg-[#F5F5F5] border-b border-neutral-100 last:border-0">
+                                  <span className="min-w-0"><span className="block font-black text-sm text-black truncate">{h.name}</span><span className="block text-[11px] font-bold text-[#5F5F68] truncate">{h.path}</span></span>
+                                  <span className="font-black text-sm text-black shrink-0">{money(h.cost)}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       );
                     })()}
-                    <div className={`mt-3 rounded-[16px] p-3 border ${r.found ? 'bg-[#111111] border-[#111111]' : 'bg-white border-dashed border-[#B4B4BE]'}`}>
+                    <div style={r.found ? { backgroundColor: '#111111', borderColor: '#111111' } : undefined} className={`mt-3 rounded-[16px] p-3 border ${r.found ? '' : 'bg-white border-dashed border-[#B4B4BE]'}`}>
                       {r.found ? (
                         <>
                           <p className="text-[11px] font-bold text-neutral-400 truncate">{r.sub2}</p>
