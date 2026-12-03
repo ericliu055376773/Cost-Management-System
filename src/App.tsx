@@ -1312,10 +1312,14 @@ export default function App() {
       }
       return null;
     };
-    const emptySlots = () => Array.from({ length: SLOTS }, () => ({ itemId: '', mult: '1' }));
+    const catCost = (k) => (k.items || []).reduce((a, it) => a + (itemInfo(it.id) ? itemInfo(it.id).line : 0), 0);
+    const NONE = '__none';
+    const groupOf = (k) => (k.groupId && costGroups.some(g => g.id === k.groupId) ? k.groupId : NONE);
+    const blank = { groupId: '', catId: '', itemId: '', mult: '1' };
+    const emptySlots = () => Array.from({ length: SLOTS }, () => ({ ...blank }));
     const addCombo = () => setCombos(prev => [...prev, { id: `cb-${newUid()}`, name: `套餐 ${prev.length + 1}`, slots: emptySlots(), price: '' }]);
     const patch = (id, p) => setCombos(prev => prev.map(c => c.id === id ? { ...c, ...p } : c));
-    const setSlot = (c, i, p) => patch(c.id, { slots: Array.from({ length: SLOTS }, (_, k) => (k === i ? { ...(c.slots[k] || { itemId: '', mult: '1' }), ...p } : (c.slots[k] || { itemId: '', mult: '1' }))) });
+    const setSlot = (c, i, p) => patch(c.id, { slots: Array.from({ length: SLOTS }, (_, k) => (k === i ? { ...blank, ...(c.slots[k] || {}), ...p } : { ...blank, ...(c.slots[k] || {}) })) });
     const del = (c) => askConfirm({ title: `刪除「${c.name}」？`, message: '這份試算表會被刪除，商品計算的資料不受影響。', onConfirm: () => setCombos(prev => prev.filter(x => x.id !== c.id)) });
     return (
       <div className="animate-in fade-in duration-500 pb-24 md:pb-8">
@@ -1328,7 +1332,17 @@ export default function App() {
         </div>
         {combos.length === 0 && <p className="text-center text-red-600 font-bold py-16">還沒有試算表，按右上角「新增套餐」開始。</p>}
         {combos.map(c => {
-          const rows = Array.from({ length: SLOTS }, (_, i) => { const sl = c.slots[i] || { itemId: '', mult: '1' }; const info = sl.itemId ? itemInfo(sl.itemId) : null; const m = parseFloat(sl.mult); return { sl, info, sub: info ? info.line * (isNaN(m) ? 0 : m) : 0 }; });
+          const rows = Array.from({ length: SLOTS }, (_, i) => {
+            const sl = { ...blank, ...(c.slots[i] || {}) };
+            const oldItem = sl.itemId && sl.itemId !== '*' ? itemInfo(sl.itemId) : null; // 相容舊資料（只存單品）
+            const catId = sl.catId || (oldItem ? oldItem.cat.id : '');
+            const cat = costCategories.find(k => k.id === catId) || null;
+            const info = sl.itemId && sl.itemId !== '*' ? itemInfo(sl.itemId) : null;
+            const whole = sl.itemId === '*' && cat;
+            const line = whole ? catCost(cat) : (info ? info.line : 0);
+            const m = parseFloat(sl.mult);
+            return { sl: { ...sl, catId }, cat, info, whole, line, sub: line * (isNaN(m) ? 0 : m) };
+          });
           const total = rows.reduce((a, r) => a + r.sub, 0);
           const price = parseFloat(c.price);
           const rate = !isNaN(price) && price > 0 ? (total / price) * 100 : null;
@@ -1342,20 +1356,36 @@ export default function App() {
                 {rows.map((r, i) => (
                   <div key={i} className="bg-white rounded-[20px] p-4 border border-[#B4B4BE]">
                     <label className="block text-xs font-bold text-[#5F5F68] mb-2 tracking-widest">選單 {i + 1}</label>
-                    <div className="flex gap-2">
-                      <select value={r.sl.itemId} onChange={(e) => setSlot(c, i, { itemId: e.target.value })} aria-label={`選單 ${i + 1}`} className="flex-1 min-w-0 bg-white border border-[#B4B4BE] rounded-[14px] px-3 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold h-[48px]">
-                        <option value="">不選</option>
-                        {r.sl.itemId && !r.info && <option value={r.sl.itemId}>（此單品已被刪除）</option>}
-                        {costCategories.filter(k => (k.items || []).length > 0).map(k => (
-                          <optgroup key={k.id} label={k.name}>
-                            {k.items.map(it => { const inf = itemInfo(it.id); return <option key={it.id} value={it.id}>{inf.name}　{money(inf.line)}</option>; })}
-                          </optgroup>
-                        ))}
-                      </select>
-                      <div className="flex items-center gap-1 shrink-0"><span className="text-xs font-bold text-[#5F5F68]">×</span>
-                        <input type="number" min="0" step="any" value={r.sl.mult} onChange={(e) => setSlot(c, i, { mult: e.target.value })} aria-label={`選單 ${i + 1} 份數`} className="w-16 bg-white border border-[#B4B4BE] rounded-[14px] px-2 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold text-center h-[48px]" /></div>
-                    </div>
-                    <p className="text-xs font-bold text-[#5F5F68] mt-2 min-h-[16px]">{r.info ? `${r.info.cat.name}・${money(r.info.line)} × ${r.sl.mult || 0} = ${money(r.sub)}` : ''}</p>
+                    {(() => {
+                      const selCls = 'w-full min-w-0 bg-white border border-[#B4B4BE] rounded-[14px] px-3 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold h-[48px]';
+                      const gid = r.sl.groupId || (r.cat ? groupOf(r.cat) : '');
+                      const cats = costCategories.filter(k => !gid || groupOf(k) === gid);
+                      const hasNone = costCategories.some(k => groupOf(k) === NONE);
+                      return (
+                        <div className="space-y-2">
+                          <select value={gid} onChange={(e) => setSlot(c, i, { groupId: e.target.value, catId: '', itemId: '' })} aria-label={`選單 ${i + 1} 大分類`} className={selCls}>
+                            <option value="">大分類：全部</option>
+                            {costGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                            {hasNone && <option value={NONE}>{costGroups.length ? '未分組' : '所有分類'}</option>}
+                          </select>
+                          <select value={r.sl.catId} onChange={(e) => setSlot(c, i, { catId: e.target.value, itemId: '' })} aria-label={`選單 ${i + 1} 分類`} className={selCls}>
+                            <option value="">分類：不選</option>
+                            {cats.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
+                          </select>
+                          <div className="flex gap-2">
+                            <select value={r.sl.itemId} disabled={!r.cat} onChange={(e) => setSlot(c, i, { itemId: e.target.value })} aria-label={`選單 ${i + 1} 單品`} className={`${selCls} disabled:bg-[#ECECF0] disabled:text-neutral-500`}>
+                              <option value="">單品：不選</option>
+                              {r.sl.itemId && r.sl.itemId !== '*' && !r.info && <option value={r.sl.itemId}>（此單品已被刪除）</option>}
+                              {r.cat && (r.cat.items || []).length > 0 && <option value="*">整個分類（{money(catCost(r.cat))}）</option>}
+                              {r.cat && (r.cat.items || []).map(it => { const inf = itemInfo(it.id); return <option key={it.id} value={it.id}>{inf.name}　{money(inf.line)}</option>; })}
+                            </select>
+                            <div className="flex items-center gap-1 shrink-0"><span className="text-xs font-bold text-[#5F5F68]">×</span>
+                              <input type="number" min="0" step="any" value={r.sl.mult} onChange={(e) => setSlot(c, i, { mult: e.target.value })} aria-label={`選單 ${i + 1} 份數`} className="w-16 bg-white border border-[#B4B4BE] rounded-[14px] px-2 py-2.5 text-black outline-none focus:ring-2 focus:ring-black font-bold text-center h-[48px]" /></div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    <p className="text-xs font-bold text-[#5F5F68] mt-2 min-h-[16px]">{r.info || r.whole ? `${r.cat.name}${r.whole ? '（整個分類）' : ''}・${money(r.line)} × ${r.sl.mult || 0} = ${money(r.sub)}` : ''}</p>
                   </div>
                 ))}
               </div>
