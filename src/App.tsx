@@ -200,6 +200,7 @@ export default function App() {
   // 價格異動：批次調價 + 異動紀錄
   // 商品計算：大分類（把小分類歸類）與拖曳狀態
   const [costGroups, setCostGroups] = useState(() => Array.isArray(initialSaved?.costGroups) ? initialSaved.costGroups : []);
+  const [pullItems, setPullItems] = useState(null); // 從其他分類複製單品進來：{ picked: {'catId|itemId':true}, search }
   const [copyItem, setCopyItem] = useState(null); // 複製單品到別的分類：{ itemId, picked: {catId:true} }
   const [dragCat, setDragCat] = useState(null);
   const [dragOver, setDragOver] = useState(null);
@@ -1444,9 +1445,14 @@ export default function App() {
 
           <div className="flex items-center justify-between mb-5">
             <h3 className="font-black text-black text-xl tracking-tight">單品 <span className="text-[#5F5F68] text-sm font-bold ml-2">共 {openCat.items.length} 項</span></h3>
-            <button onClick={() => setAddingItem(addingItem ? null : { category: '', menuId: '', calcId: '', weight: '' })} className="flex items-center gap-2 bg-black hover:bg-neutral-800 text-white px-5 py-3 rounded-full font-bold text-sm shadow-[0_10px_20px_rgba(0,0,0,0.1)] transition-all whitespace-nowrap">
-              <Plus size={14} strokeWidth={3} /> 新增單品
-            </button>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setPullItems({ picked: {}, search: '' })} className="flex items-center gap-2 bg-white hover:bg-neutral-100 text-black border border-black px-5 py-3 rounded-full font-bold text-sm transition-all whitespace-nowrap">
+                <Copy size={14} /> 從其他分類複製
+              </button>
+              <button onClick={() => setAddingItem(addingItem ? null : { category: '', menuId: '', calcId: '', weight: '' })} className="flex items-center gap-2 bg-black hover:bg-neutral-800 text-white px-5 py-3 rounded-full font-bold text-sm shadow-[0_10px_20px_rgba(0,0,0,0.1)] transition-all whitespace-nowrap">
+                <Plus size={14} strokeWidth={3} /> 新增單品
+              </button>
+            </div>
           </div>
 
           {addingItem && (
@@ -1587,7 +1593,67 @@ export default function App() {
               <div className="text-center py-12 border border-dashed border-neutral-300 rounded-[20px] text-[#5F5F68] font-bold text-sm">此分類尚無單品，請點「新增單品」</div>
             )}
           </div>
-          {copyItem && (() => {
+          {pullItems && (() => {
+          const q = pullItems.search.trim().toLowerCase();
+          const hasHere = (it) => { const id = itemMenuId(it); return openCat.items.some(x => { const xid = itemMenuId(x); return id && xid ? xid === id : x.itemName === it.itemName; }); };
+          const others = costCategories.filter(c => c.id !== openCat.id).map(c => ({ ...c, shown: (c.items || []).filter(it => !q || (it.itemName || '').toLowerCase().includes(q) || (c.name || '').toLowerCase().includes(q)) })).filter(c => c.shown.length > 0);
+          const groupName = (c) => { const g = costGroups.find(x => x.id === c.groupId); return g ? g.name : (costGroups.length ? '未分組' : ''); };
+          const keys = Object.keys(pullItems.picked).filter(k => pullItems.picked[k]);
+          const toggle = (k) => setPullItems({ ...pullItems, picked: { ...pullItems.picked, [k]: !pullItems.picked[k] } });
+          const doPull = () => {
+            const adds = [];
+            costCategories.forEach(c => (c.items || []).forEach(it => { if (pullItems.picked[`${c.id}|${it.id}`] && !hasHere(it) && !adds.some(a => (itemMenuId(a) && itemMenuId(a) === itemMenuId(it)) || a.itemName === it.itemName)) adds.push({ ...it, id: newUid() }); }));
+            if (adds.length === 0) { showNotice('error', '選到的單品這個分類都已經有了。'); return; }
+            updateCategory(openCat.id, { items: [...adds, ...openCat.items] });
+            setPullItems(null);
+            showNotice('success', `已從其他分類複製 ${adds.length} 個單品進來。`);
+          };
+          return (
+            <div className="fixed inset-0 z-[150] flex items-center justify-center p-3 md:p-6 bg-black/50" onClick={() => setPullItems(null)}>
+              <div role="dialog" aria-label="從其他分類複製單品" onClick={(e) => e.stopPropagation()} className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white rounded-[28px] border border-[#B4B4BE] shadow-[0_24px_80px_rgba(0,0,0,0.45)] overflow-hidden">
+                <div className="p-5 pb-4 border-b border-[#D4D4DC] bg-[#DEDEE4]">
+                  <div className="flex items-center justify-between gap-3 mb-3">
+                    <h3 className="font-black text-lg text-black flex items-center gap-2"><Copy size={18} /> 複製其他分類的單品到「{openCat.name}」</h3>
+                    <button onClick={() => setPullItems(null)} aria-label="關閉複製" className="w-9 h-9 flex items-center justify-center rounded-full bg-white hover:bg-neutral-200"><X size={16} /></button>
+                  </div>
+                  <div className="relative">
+                    <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+                    <input value={pullItems.search} onChange={(e) => setPullItems({ ...pullItems, search: e.target.value })} placeholder="搜尋單品或分類…" aria-label="搜尋要複製的單品" className="w-full bg-white border border-[#B4B4BE] rounded-full pl-9 pr-4 py-2.5 text-sm font-bold text-black outline-none focus:ring-2 focus:ring-black" />
+                  </div>
+                  <p className="mt-3 text-xs font-bold text-red-600">勾選要複製的單品，會連同重量與備註一起放進這個分類。這個分類已有的單品無法重複勾選。</p>
+                </div>
+                <div className="flex-1 overflow-y-auto p-4 space-y-5">
+                  {others.length === 0 && <p className="text-sm font-bold text-red-600 text-center py-10">{q ? '找不到符合的單品。' : '其他分類還沒有單品可以複製。'}</p>}
+                  {others.map(c => { const selectable = c.shown.filter(it => !hasHere(it)); const allOn = selectable.length > 0 && selectable.every(it => pullItems.picked[`${c.id}|${it.id}`]);
+                    return (
+                    <div key={c.id}>
+                      <div className="flex items-center justify-between mb-2">
+                        <p className="text-sm font-black text-black">{groupName(c) && <span className="text-xs font-bold text-[#5F5F68] mr-2">{groupName(c)} ›</span>}{c.name} <span className="text-xs font-bold text-[#5F5F68]">{c.shown.length} 項</span></p>
+                        {selectable.length > 0 && <button onClick={() => { const n = { ...pullItems.picked }; selectable.forEach(it => { n[`${c.id}|${it.id}`] = !allOn; }); setPullItems({ ...pullItems, picked: n }); }} className="text-xs font-bold text-[#5F5F68] hover:text-black underline-offset-2 hover:underline">{allOn ? '取消全選' : '全選'}</button>}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {c.shown.map(it => { const k = `${c.id}|${it.id}`; const has = hasHere(it); const on = !!pullItems.picked[k]; return (
+                          <button key={k} disabled={has} onClick={() => toggle(k)} aria-pressed={on} aria-label={`複製單品 ${it.itemName}（來自 ${c.name}）`} className={`flex items-center justify-between gap-2 px-4 py-3 rounded-2xl border text-left transition-colors ${has ? 'bg-[#F5F5F5] text-neutral-400 border-transparent cursor-not-allowed' : on ? 'bg-black text-white border-black' : 'bg-white text-black border-[#B4B4BE] hover:border-black'}`}>
+                            <span className="min-w-0"><span className="block font-bold text-sm truncate">{it.itemName}</span><span className={`block text-[11px] font-bold ${on ? 'text-neutral-300' : 'text-[#5F5F68]'}`}>{it.qty}{it.recipeUnit}・{fmtMoney(lineCostOf(it))}</span></span>
+                            {has ? <span className="text-[11px] shrink-0">已有</span> : on ? <Check size={15} className="shrink-0" /> : null}
+                          </button>
+                        ); })}
+                      </div>
+                    </div>
+                  ); })}
+                </div>
+                <div className="px-5 py-4 border-t border-[#D4D4DC] flex items-center justify-between gap-3">
+                  <span className="text-sm font-bold text-black">已選 <span className="text-orange-600 font-black">{keys.length}</span> 個單品</span>
+                  <div className="flex gap-2">
+                    <button onClick={() => setPullItems(null)} className="px-5 py-2.5 rounded-full bg-[#F5F5F5] hover:bg-neutral-200 font-bold text-sm text-black">取消</button>
+                    <button onClick={doPull} disabled={keys.length === 0} className="px-6 py-2.5 rounded-full bg-black hover:bg-neutral-800 text-white font-bold text-sm disabled:opacity-40 disabled:cursor-not-allowed">複製進來</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+        {copyItem && (() => {
           const src = openCat.items.find(x => x.id === copyItem.itemId);
           if (!src) return null;
           const srcId = itemMenuId(src);
